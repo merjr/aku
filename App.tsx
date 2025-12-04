@@ -7,11 +7,14 @@ import {
     Lock, Unlock, Key, RadioReceiver
 } from 'lucide-react';
 import { WakuService } from './services/wakuService';
+import LitService from './services/litService';
+import { solvePoW, verifyPoW, POW_DIFFICULTY } from './services/powService';
 import { WakuMessage, WakuStatus, LogEntry } from './types';
 import { DEFAULT_TOPIC, TIME_RANGES, FLEET_PEERS, KNOWN_APP_TOPICS, SIGNAL_TOPIC } from './constants';
 import { CypherButton, CypherCard, CypherInput, ErrorBanner } from './components/UI';
 import { StatCard } from './components/StatCard';
 import { MessageList } from './components/MessageList';
+import { RoomManagement } from './components/RoomManagement';
 import { SystemLog } from './components/SystemLog';
 import { ActivityGraph } from './components/ActivityGraph';
 
@@ -29,6 +32,10 @@ const App: React.FC = () => {
         isConnecting: false,
         error: null,
         peers: []
+    });
+    const [litStatus, setLitStatus] = useState({
+        isReady: false,
+        error: null,
     });
     
     const [activeTab, setActiveTab] = useState<'live' | 'history'>('live');
@@ -54,6 +61,8 @@ const App: React.FC = () => {
     const [uplinkRoom, setUplinkRoom] = useState("");
     const [pendingRequests, setPendingRequests] = useState<UplinkRequest[]>([]);
     const [uplinkRoomInput, setUplinkRoomInput] = useState("");
+    const [accessControlConditions, setAccessControlConditions] = useState<any[]>([]);
+    const [replyingTo, setReplyingTo] = useState<WakuMessage | null>(null);
     
     const [searchTerm, setSearchTerm] = useState("");
     const [selectedRange, setSelectedRange] = useState(TIME_RANGES[0]); 
@@ -70,6 +79,7 @@ const App: React.FC = () => {
     });
 
     const waku = WakuService.getInstance();
+    const lit = LitService.getInstance();
     const liveMessagesRef = useRef<WakuMessage[]>([]);
     const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -124,6 +134,13 @@ const App: React.FC = () => {
                     isConnecting: false, 
                     error: e.message || "Failed to initialize Waku Network" 
                 }));
+            }
+
+            try {
+                await lit.init();
+                setLitStatus({ isReady: true, error: null });
+            } catch (e: any) {
+                setLitStatus({ isReady: false, error: e.message });
             }
         };
 
@@ -293,8 +310,34 @@ const App: React.FC = () => {
 
     const handleSubscribe = async (newTopic: string) => {
         try {
-            await waku.subscribe(newTopic, (msg) => {
-                setLiveMessages(prev => [msg, ...prev].slice(0, 500));
+            await waku.subscribe(newTopic, async (msg) => {
+                if (uplinkMode !== 'idle') {
+                    try {
+                        const decryptedString = await lit.decrypt(waku.tryDecodeText(msg.payload)!, accessControlConditions);
+                        const newMsg = {
+                            ...msg,
+                            payload: new TextEncoder().encode(decryptedString),
+                        };
+                        setLiveMessages(prev => [newMsg, ...prev].slice(0, 500));
+                    } catch (e) {
+                        // Not an encrypted message, or not for us
+                    }
+                } else {
+                    const text = waku.tryDecodeText(msg.payload);
+                    if (text) {
+                        try {
+                            const data = JSON.parse(text);
+                            if (data.pow) {
+                                const isValid = await verifyPoW(data.pow.challenge, data.pow.nonce, POW_DIFFICULTY);
+                                if (isValid) {
+                                    setLiveMessages(prev => [msg, ...prev].slice(0, 500));
+                                }
+                            }
+                        } catch (e) {
+                            // Not a JSON message, or no PoW
+                        }
+                    }
+                }
             });
             setStatus(prev => ({ ...prev, error: null }));
         } catch (e: any) {
@@ -521,7 +564,8 @@ const App: React.FC = () => {
                 content: content,
                 signature: signature,
                 address: walletAddress,
-                timestamp: Date.now()
+                timestamp: Date.now(),
+                parentId: replyingTo ? replyingTo.id : undefined,
             };
             finalPayload = JSON.stringify(signedObj);
         } catch (e: any) {
@@ -530,7 +574,22 @@ const App: React.FC = () => {
         }
 
         try {
-            await waku.sendMessage(activeTopic, finalPayload);
+            if (uplinkMode === 'idle') {
+                const challenge = `${walletAddress}:${Date.now()}`;
+                const nonce = await solvePoW(challenge, POW_DIFFICULTY);
+                const powPayload = {
+                    ...JSON.parse(finalPayload),
+                    pow: {
+                        challenge,
+                        nonce,
+                    },
+                };
+                finalPayload = JSON.stringify(powPayload);
+                await waku.sendMessage(activeTopic, finalPayload);
+            } else {
+                const { encryptedString } = await lit.encrypt(finalPayload, accessControlConditions);
+                await waku.sendMessage(activeTopic, encryptedString);
+            }
             setCliInput("");
             
             // Optimistic Update
@@ -540,9 +599,11 @@ const App: React.FC = () => {
                 contentTopic: activeTopic,
                 payload: new TextEncoder().encode(finalPayload),
                 hash: "0x(pending...)",
-                source: 'local'
+                source: 'local',
+                parentId: replyingTo ? replyingTo.id : undefined,
             };
             setLiveMessages(prev => [optimisticMsg, ...prev]);
+            setReplyingTo(null);
         } catch (e: any) { 
             waku.log(`Transmission Failed: ${e.message}`, 'error');
         }
@@ -557,6 +618,9 @@ const App: React.FC = () => {
         const roomTopic = `/getwakud/1/room-${uplinkRoomInput}/proto`;
         setActiveTopic(roomTopic);
         waku.log(`Uplink Established: ${uplinkRoomInput}. Listening for signals...`, 'success');
+
+        const acc = lit.createAccessControlConditions([walletAddress!]);
+        setAccessControlConditions(acc);
     };
 
     const handleScanUplink = async () => {
@@ -579,6 +643,30 @@ const App: React.FC = () => {
         }
     };
 
+    const handleReply = (msg: WakuMessage) => {
+        setReplyingTo(msg);
+    };
+
+    const handleAddAddress = (address: string) => {
+        const newAccs = lit.createAccessControlConditions([
+            ...accessControlConditions.map((acc: any) => acc.returnValueTest.value),
+            address,
+        ]);
+        setAccessControlConditions(newAccs);
+    };
+
+    const handleRemoveAddress = (address: string) => {
+        const currentAddresses = accessControlConditions.map((acc: any) => acc.returnValueTest.value);
+        if (currentAddresses.length <= 1) {
+            alert("Cannot remove the last user from a private room.");
+            return;
+        }
+        const newAccs = lit.createAccessControlConditions(
+            currentAddresses.filter((value) => value !== address)
+        );
+        setAccessControlConditions(newAccs);
+    };
+
     const handleAuthorize = async (req: UplinkRequest) => {
         waku.log(`Authorizing ${req.requester}...`, 'info');
         const ackPayload = JSON.stringify({
@@ -592,6 +680,13 @@ const App: React.FC = () => {
             await waku.sendMessage(SIGNAL_TOPIC, ackPayload);
             setPendingRequests(prev => prev.filter(p => p.requester !== req.requester));
             waku.log(`Permit transmitted for ${req.requester}`, 'success');
+
+            const newAccs = lit.createAccessControlConditions([
+                ...accessControlConditions.map((acc: any) => acc.returnValueTest.value),
+                req.requester,
+            ]);
+            setAccessControlConditions(newAccs);
+
         } catch(e) {
             waku.log(`Failed to transmit permit.`, 'error');
         }
@@ -710,6 +805,7 @@ const App: React.FC = () => {
                                 onVerify={activeTab === 'live' ? handleVerifyMessage : undefined}
                                 onClear={handleClearData}
                                 onLoadMore={activeTab === 'history' && historyMessages.length > 0 ? () => fetchHistory(undefined, true) : undefined}
+                                onReply={handleReply}
                             />
                         </>
                     </div>
@@ -757,6 +853,16 @@ const App: React.FC = () => {
                                 )}
                              </div>
                         </CypherCard>
+
+                        {uplinkMode === 'operator' && (
+                            <RoomManagement
+                                addresses={accessControlConditions
+                                    .map((acc: any) => acc.returnValueTest.value)
+                                    .filter((value) => value !== '0')}
+                                onAddAddress={handleAddAddress}
+                                onRemoveAddress={handleRemoveAddress}
+                            />
+                        )}
 
                         <CypherCard className="p-6">
                             <h3 className="text-sm font-bold font-mono text-cypher-text mb-4 border-b border-cypher-border pb-2 flex items-center gap-2 uppercase tracking-widest"><RefreshCw size={14} /> System_Config</h3>
@@ -857,6 +963,12 @@ const App: React.FC = () => {
             {/* CLI INPUT (Only visible when connected & linked) */}
             {walletAddress && uplinkMode !== 'idle' && (
                 <div className="fixed bottom-0 left-0 right-0 bg-cypher-void border-t border-cypher-accent p-2 shadow-[0_0_20px_rgba(0,255,65,0.1)]">
+                    {replyingTo && (
+                        <div className="container mx-auto px-4 text-xs text-cypher-muted mb-1">
+                            Replying to: {replyingTo.id.substring(0, 10)}...
+                            <button onClick={() => setReplyingTo(null)} className="ml-2 text-cypher-accent underline">Cancel</button>
+                        </div>
+                    )}
                     <div className="container mx-auto px-4 flex items-center gap-2">
                         <span className="text-cypher-accent font-bold text-xs whitespace-nowrap">{uplinkRoom}@getwakud:~$</span>
                         <input 
