@@ -13,6 +13,7 @@ interface MessageListProps {
     onVerify?: (msg: WakuMessage) => void;
     onClear?: () => void;
     onLoadMore?: () => void;
+    onReply?: (msg: WakuMessage) => void;
 }
 
 const CopyButton: React.FC<{ text: string }> = ({ text }) => {
@@ -31,10 +32,120 @@ const CopyButton: React.FC<{ text: string }> = ({ text }) => {
     );
 };
 
-export const MessageList: React.FC<MessageListProps> = ({ messages, title, isLoading, isEmpty, emptyMessage, onVerify, onClear, onLoadMore }) => {
+const MessageRow: React.FC<{
+    msg: WakuMessage;
+    allMessages: WakuMessage[];
+    level: number;
+    expandedId: string | null;
+    toggleExpand: (id: string) => void;
+    onVerify?: (msg: WakuMessage) => void;
+    onReply?: (msg: WakuMessage) => void;
+}> = ({ msg, allMessages, level, expandedId, toggleExpand, onVerify, onReply }) => {
+    const wakuService = WakuService.getInstance();
+    const replies = allMessages.filter(m => m.parentId === msg.id);
+
+    const formatTime = (date: Date) => {
+        try {
+            return date.toLocaleTimeString(undefined, {
+                hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3
+            } as any);
+        } catch { return "Invalid Date"; }
+    };
+
+    const formatFullDateTime = (date: Date) => {
+        try {
+            return date.toLocaleString(undefined, {
+                year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3
+            } as any);
+        } catch { return "Invalid Date"; }
+    };
+
+    return (
+        <>
+            <tr
+                onClick={() => toggleExpand(msg.id)}
+                className={`cursor-pointer transition-colors hover:bg-cypher-border/20 ${expandedId === msg.id ? 'bg-cypher-border/30' : ''}`}
+                style={{ paddingLeft: `${level * 20}px` }}
+            >
+                <td className="p-3 text-center text-cypher-muted">
+                    {expandedId === msg.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                </td>
+                <td className="p-3 font-mono text-xs text-cypher-text group">
+                    <div className="flex items-center gap-1">
+                        {msg.hash.substring(0, 10)}...
+                        <div onClick={(e) => e.stopPropagation()}>
+                            <CopyButton text={msg.hash} />
+                        </div>
+                    </div>
+                </td>
+                <td className="p-3 font-mono text-xs text-cypher-muted">{formatTime(msg.timestamp)}</td>
+                <td className="p-3"><span className="px-1.5 py-0.5 text-[10px] border border-cypher-border bg-cypher-card truncate max-w-[200px] block font-mono text-cypher-muted">{msg.contentTopic}</span></td>
+                <td className="p-3 text-center">{msg.source === 'local' ? <span title="Live" className="text-cypher-accent"><Laptop size={14} className="mx-auto" /></span> : <span title="Archive" className="text-blue-400"><Cloud size={14} className="mx-auto" /></span>}</td>
+                <td className="p-3 text-right font-mono text-xs text-cypher-muted">{msg.payload.length}B</td>
+                {onVerify && (
+                    <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
+                        {(msg.hash.includes("pending") || msg.hash.includes("verifying")) && (
+                            <button onClick={() => onVerify(msg)} className={`hover:text-cypher-accent ${msg.hash.includes("verifying") ? 'animate-spin text-cypher-accent' : 'text-cypher-muted'}`}><Activity size={14} /></button>
+                        )}
+                    </td>
+                )}
+            </tr>
+            {expandedId === msg.id && (
+                <tr className="bg-cypher-card border-b border-cypher-border">
+                    <td colSpan={onVerify ? 7 : 6} className="p-4">
+                        <div className="animate-in fade-in slide-in-from-top-1 duration-200 space-y-4">
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                                <div className="border border-cypher-border p-3 bg-cypher-void">
+                                    <h4 className="text-[10px] font-bold text-cypher-muted mb-3 uppercase flex items-center gap-2 border-b border-cypher-border pb-1"><Clock size={12} /> Time_Metrics</h4>
+                                    <div className="space-y-1 text-xs font-mono text-cypher-muted">
+                                        <div className="flex justify-between"><span className="opacity-50">LOCAL</span><span className="text-cypher-text">{formatFullDateTime(msg.timestamp)}</span></div>
+                                        <div className="flex justify-between"><span className="opacity-50">UTC</span><span className="text-cypher-text">{msg.timestamp.toUTCString()}</span></div>
+                                        <div className="flex justify-between"><span className="opacity-50">EPOCH</span><span className="text-cypher-text">{msg.timestamp.getTime()}</span></div>
+                                    </div>
+                                </div>
+                                <div className="border border-cypher-border p-3 bg-cypher-void">
+                                    <h4 className="text-[10px] font-bold text-cypher-muted mb-3 uppercase flex items-center gap-2 border-b border-cypher-border pb-1"><Fingerprint size={12} /> Object_ID</h4>
+                                    <div className="space-y-1 text-xs font-mono text-cypher-muted">
+                                        <div className="flex justify-between"><span className="opacity-50">UID</span><span className="truncate max-w-[200px] text-cypher-text">{msg.id}</span></div>
+                                        <div className="flex justify-between items-center"><span className="opacity-50">HASH</span><div className="flex items-center gap-2"><span className="truncate max-w-[150px] text-cypher-text">{msg.hash}</span><CopyButton text={msg.hash} /></div></div>
+                                        <div className="flex justify-between"><span className="opacity-50">SIZE</span><span className="text-cypher-text">{msg.payload.length} bytes</span></div>
+                                    </div>
+                                </div>
+                            </div>
+                            <div>
+                                <h4 className="text-[10px] font-bold text-cypher-muted mb-2 uppercase flex items-center gap-2"><Binary size={12} /> Payload</h4>
+                                <HexDataView data={msg.payload} topic={msg.contentTopic} decodeFn={(b) => wakuService.tryDecodeText(b)} />
+                            </div>
+                            {onReply && (
+                                <div className="mt-4">
+                                    <CypherButton onClick={() => onReply(msg)} variant="secondary" className="px-2 py-1 h-6 text-[9px]">
+                                        REPLY
+                                    </CypherButton>
+                                </div>
+                            )}
+                        </div>
+                    </td>
+                </tr>
+            )}
+            {replies.map(reply => (
+                <MessageRow
+                    key={reply.id}
+                    msg={reply}
+                    allMessages={allMessages}
+                    level={level + 1}
+                    expandedId={expandedId}
+                    toggleExpand={toggleExpand}
+                    onVerify={onVerify}
+                    onReply={onReply}
+                />
+            ))}
+        </>
+    );
+};
+
+export const MessageList: React.FC<MessageListProps> = ({ messages, title, isLoading, isEmpty, emptyMessage, onVerify, onClear, onLoadMore, onReply }) => {
     const [expandedId, setExpandedId] = useState<string | null>(null);
     const [currentPage, setCurrentPage] = useState(1);
-    const wakuService = WakuService.getInstance();
     
     const ITEMS_PER_PAGE = 10;
 
@@ -52,10 +163,10 @@ export const MessageList: React.FC<MessageListProps> = ({ messages, title, isLoa
 
     const handleExportCSV = () => {
         if (messages.length === 0) return;
-        const headers = ["ID", "Timestamp (ISO)", "Topic", "Payload (Hex)", "Hash", "Source"];
+        const headers = ["ID", "Timestamp (ISO)", "Topic", "Payload (Hex)", "Hash", "Source", "Parent ID"];
         const rows = messages.map(m => [
             m.id, m.timestamp.toISOString(), m.contentTopic,
-            wakuService.bufferToHex(m.payload), m.hash, m.source
+            WakuService.getInstance().bufferToHex(m.payload), m.hash, m.source, m.parentId || ''
         ]);
         const csvContent = "data:text/csv;charset=utf-8," + headers.join(",") + "\n" + rows.map(e => e.join(",")).join("\n");
         const encodedUri = encodeURI(csvContent);
@@ -65,22 +176,6 @@ export const MessageList: React.FC<MessageListProps> = ({ messages, title, isLoa
         document.body.appendChild(link);
         link.click();
         document.body.removeChild(link);
-    };
-
-    const formatTime = (date: Date) => {
-        try {
-            return date.toLocaleTimeString(undefined, { 
-                hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3 
-            } as any);
-        } catch { return "Invalid Date"; }
-    };
-
-    const formatFullDateTime = (date: Date) => {
-        try {
-            return date.toLocaleString(undefined, {
-                year: 'numeric', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', second: '2-digit', fractionalSecondDigits: 3
-            } as any);
-        } catch { return "Invalid Date"; }
     };
 
     return (
@@ -136,66 +231,17 @@ export const MessageList: React.FC<MessageListProps> = ({ messages, title, isLoa
                                     </tr>
                                 </thead>
                                 <tbody className="divide-y divide-cypher-border/40 text-cypher-text">
-                                    {paginatedMessages.map((msg) => (
-                                        <React.Fragment key={msg.id}>
-                                            <tr 
-                                                onClick={() => toggleExpand(msg.id)}
-                                                className={`cursor-pointer transition-colors hover:bg-cypher-border/20 ${expandedId === msg.id ? 'bg-cypher-border/30' : ''}`}
-                                            >
-                                                <td className="p-3 text-center text-cypher-muted">
-                                                    {expandedId === msg.id ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-                                                </td>
-                                                <td className="p-3 font-mono text-xs text-cypher-text group">
-                                                    <div className="flex items-center gap-1">
-                                                        {msg.hash.substring(0, 10)}...
-                                                        <div onClick={(e) => e.stopPropagation()}>
-                                                            <CopyButton text={msg.hash} />
-                                                        </div>
-                                                    </div>
-                                                </td>
-                                                <td className="p-3 font-mono text-xs text-cypher-muted">{formatTime(msg.timestamp)}</td>
-                                                <td className="p-3"><span className="px-1.5 py-0.5 text-[10px] border border-cypher-border bg-cypher-card truncate max-w-[200px] block font-mono text-cypher-muted">{msg.contentTopic}</span></td>
-                                                <td className="p-3 text-center">{msg.source === 'local' ? <span title="Live" className="text-cypher-accent"><Laptop size={14} className="mx-auto" /></span> : <span title="Archive" className="text-blue-400"><Cloud size={14} className="mx-auto" /></span>}</td>
-                                                <td className="p-3 text-right font-mono text-xs text-cypher-muted">{msg.payload.length}B</td>
-                                                {onVerify && (
-                                                    <td className="p-3 text-center" onClick={(e) => e.stopPropagation()}>
-                                                        {(msg.hash.includes("pending") || msg.hash.includes("verifying")) && (
-                                                            <button onClick={() => onVerify(msg)} className={`hover:text-cypher-accent ${msg.hash.includes("verifying") ? 'animate-spin text-cypher-accent' : 'text-cypher-muted'}`}><Activity size={14} /></button>
-                                                        )}
-                                                    </td>
-                                                )}
-                                            </tr>
-                                            {expandedId === msg.id && (
-                                                <tr className="bg-cypher-card border-b border-cypher-border">
-                                                    <td colSpan={onVerify ? 7 : 6} className="p-4">
-                                                        <div className="animate-in fade-in slide-in-from-top-1 duration-200 space-y-4">
-                                                            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                                                                <div className="border border-cypher-border p-3 bg-cypher-void">
-                                                                    <h4 className="text-[10px] font-bold text-cypher-muted mb-3 uppercase flex items-center gap-2 border-b border-cypher-border pb-1"><Clock size={12} /> Time_Metrics</h4>
-                                                                    <div className="space-y-1 text-xs font-mono text-cypher-muted">
-                                                                        <div className="flex justify-between"><span className="opacity-50">LOCAL</span><span className="text-cypher-text">{formatFullDateTime(msg.timestamp)}</span></div>
-                                                                        <div className="flex justify-between"><span className="opacity-50">UTC</span><span className="text-cypher-text">{msg.timestamp.toUTCString()}</span></div>
-                                                                        <div className="flex justify-between"><span className="opacity-50">EPOCH</span><span className="text-cypher-text">{msg.timestamp.getTime()}</span></div>
-                                                                    </div>
-                                                                </div>
-                                                                <div className="border border-cypher-border p-3 bg-cypher-void">
-                                                                    <h4 className="text-[10px] font-bold text-cypher-muted mb-3 uppercase flex items-center gap-2 border-b border-cypher-border pb-1"><Fingerprint size={12} /> Object_ID</h4>
-                                                                    <div className="space-y-1 text-xs font-mono text-cypher-muted">
-                                                                        <div className="flex justify-between"><span className="opacity-50">UID</span><span className="truncate max-w-[200px] text-cypher-text">{msg.id}</span></div>
-                                                                        <div className="flex justify-between items-center"><span className="opacity-50">HASH</span><div className="flex items-center gap-2"><span className="truncate max-w-[150px] text-cypher-text">{msg.hash}</span><CopyButton text={msg.hash} /></div></div>
-                                                                        <div className="flex justify-between"><span className="opacity-50">SIZE</span><span className="text-cypher-text">{msg.payload.length} bytes</span></div>
-                                                                    </div>
-                                                                </div>
-                                                            </div>
-                                                            <div>
-                                                                <h4 className="text-[10px] font-bold text-cypher-muted mb-2 uppercase flex items-center gap-2"><Binary size={12} /> Payload</h4>
-                                                                <HexDataView data={msg.payload} topic={msg.contentTopic} decodeFn={(b) => wakuService.tryDecodeText(b)} />
-                                                            </div>
-                                                        </div>
-                                                    </td>
-                                                </tr>
-                                            )}
-                                        </React.Fragment>
+                                    {paginatedMessages.filter(m => !m.parentId).map((msg) => (
+                                        <MessageRow
+                                            key={msg.id}
+                                            msg={msg}
+                                            allMessages={messages}
+                                            level={0}
+                                            expandedId={expandedId}
+                                            toggleExpand={toggleExpand}
+                                            onVerify={onVerify}
+                                            onReply={onReply}
+                                        />
                                     ))}
                                 </tbody>
                             </table>
