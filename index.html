@@ -1,0 +1,119 @@
+
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="WakuScan: A Cypherpunk Network Explorer for the Waku P2P Mesh. Inspect real-time messages, discover peers, and analyze decentralized traffic." />
+    <meta property="og:title" content="WakuScan | Decentralized Network Explorer" />
+    <title>WakuScan | Cypherpunk Explorer</title>
+    
+    <!-- Cypherpunk Favicon (Green Terminal Square) -->
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><rect width='100' height='100' fill='black'/><rect x='20' y='20' width='60' height='60' fill='%2300ff41'/></svg>" />
+    
+    <!-- Fonts -->
+    <link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&display=swap" rel="stylesheet">
+    
+    <!-- Tailwind CSS (Keep CDN for simplicity in dev, or use build step for prod) -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+      tailwind.config = {
+        theme: {
+          extend: {
+            colors: {
+              cypher: {
+                accent: '#00ff41',      // Bright Green (Status/Highlights)
+                void: '#000000',        // Pure Black (Background)
+                card: '#0a0a0a',        // Almost Black (Card Bg)
+                border: '#333333',      // Dark Grey (Borders)
+                text: '#ffffff',        // White (Main Text)
+                muted: '#888888',       // Grey (Secondary Text)
+                alert: '#ff3333'        // Red (Error)
+              }
+            },
+            fontFamily: {
+              mono: ['"Share Tech Mono"', 'monospace', 'ui-monospace', 'SFMono-Regular']
+            }
+          }
+        }
+      }
+    </script>
+
+    <!-- Waku SDK Loader (Polyfilled for Browser) -->
+    <script type="module">
+        (async () => {
+            console.log("[WakuLoader] Starting...");
+            
+            async function loadSDK() {
+                try {
+                    // Attempt 1: Modern Bundle (v0.33.0) from JsDelivr (Most Reliable)
+                    console.log("[WakuLoader] Attempting JsDelivr...");
+                    const module = await import('https://cdn.jsdelivr.net/npm/@waku/sdk@0.33.0/bundle/index.js/+esm');
+                    return module;
+                } catch (e) {
+                    console.warn("[WakuLoader] JsDelivr failed:", e);
+                }
+
+                try {
+                    // Attempt 2: ESM.sh (Good fallback)
+                    console.log("[WakuLoader] Attempting ESM.sh...");
+                    const module = await import('https://esm.sh/@waku/sdk@0.33.0?bundle');
+                    return module;
+                } catch (e) {
+                    console.warn("[WakuLoader] ESM.sh failed:", e);
+                }
+                
+                // Attempt 3: Legacy Fallback
+                console.warn("[WakuLoader] Modern versions failed. Falling back to Legacy (v0.0.28)...");
+                return await import('https://unpkg.com/@waku/sdk@0.0.28/bundle/index.js');
+            }
+
+            try {
+                const loaded = await loadSDK();
+                // Robustly merge default export with named exports
+                window.WakuSDK = { ...loaded, ...(loaded.default || {}) };
+                
+                if (window.WakuSDK.createLightNode) {
+                    console.log("[WakuLoader] SDK Loaded Successfully");
+                } else {
+                    throw new Error("SDK loaded but missing core functions");
+                }
+            } catch (err) {
+                console.error("[WakuLoader] Critical Failure:", err);
+                window.WakuSDKLoadError = "Failed to load Waku SDK. Check network/ad-blocker.";
+            }
+        })();
+    </script>
+    
+    <style>
+        /* Custom Scrollbar for Terminal look */
+        ::-webkit-scrollbar { width: 8px; height: 8px; }
+        ::-webkit-scrollbar-track { background: #000000; border-left: 1px solid #333333; }
+        ::-webkit-scrollbar-thumb { background: #333333; border-radius: 0px; }
+        ::-webkit-scrollbar-thumb:hover { background: #00ff41; }
+        
+        body {
+            background-color: #000000;
+            color: #ffffff;
+            font-family: 'Share Tech Mono', monospace;
+        }
+    </style>
+  <script type="importmap">
+{
+  "imports": {
+    "react-dom/": "https://aistudiocdn.com/react-dom@^19.2.0/",
+    "react/": "https://aistudiocdn.com/react@^19.2.0/",
+    "react": "https://aistudiocdn.com/react@^19.2.0",
+    "@vitejs/plugin-react": "https://aistudiocdn.com/@vitejs/plugin-react@^5.1.1",
+    "lucide-react": "https://aistudiocdn.com/lucide-react@^0.555.0",
+    "vite": "https://aistudiocdn.com/vite@^7.2.6"
+  }
+}
+</script>
+</head>
+  <body>
+    <div id="root"></div>
+    <!-- Entry Point for Vite Build -->
+    <script type="module" src="/index.tsx"></script>
+  </body>
+</html>

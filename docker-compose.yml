@@ -1,0 +1,40 @@
+version: '3'
+services:
+  waku-hydra:
+    container_name: waku_hydra
+    image: wakuorg/nwaku:v0.33.0
+    restart: unless-stopped
+    ports:
+      - "8000:8000"   # WebSocket
+      - "8645:8645"   # REST API
+      - "9000:9000"   # DiscV5 TCP
+      - "9000:9000/udp" # DiscV5 UDP
+    command:
+      - --listen-address=0.0.0.0
+      - --tcp-port=9000
+      
+      # --- Protocols ---
+      - --relay=true
+      - --filter=true
+      - --store=true
+      - --lightpush=true
+      
+      # --- WebSocket (For Browser) ---
+      - --websocket-support=true
+      - --websocket-port=8000
+      
+      # --- REST API (For Health) ---
+      - --rest=true
+      - --rest-address=0.0.0.0
+      - --rest-port=8645
+      
+      # --- Status Network (Cluster 16) ---
+      - --cluster-id=16
+      - --pubsub-topic=/waku/2/rs/16/896  # Control Shard
+      
+      # --- Discovery (CRITICAL: Point to Prod Fleet) ---
+      - --dns-discovery=true
+      - --dns-discovery-url=enrtree://APKQIVFH35TSL4M7N2X6P43J7L54F2A6X65K3D6755655756B6564@prod.wakuv2.nodes.status.im
+      - --discv5-discovery=true
+      - --discv5-udp-port=9000
+      - --log-level=INFO

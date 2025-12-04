@@ -1,0 +1,5 @@
+{
+  "name": "WakuScan Medieval",
+  "description": "A medieval-themed network explorer for the Waku p2p network, featuring message inspection, peer discovery, and historical queries.",
+  "requestFramePermissions": []
+}
