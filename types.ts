@@ -6,6 +6,7 @@ export interface WakuMessage {
   payload: Uint8Array;
   hash: string;
   source: 'local' | 'remote';
+    parentId?: string;
 }
 
 export interface PeerInfo {

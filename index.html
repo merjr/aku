@@ -83,6 +83,22 @@
                 window.WakuSDKLoadError = "Failed to load Waku SDK. Check network/ad-blocker.";
             }
         })();
+
+        (async () => {
+            console.log("[LitLoader] Starting...");
+            try {
+                const litJsSdkModule = await import('https://cdn.jsdelivr.net/npm/@lit-protocol/lit-node-client@3.0.0-beta.10/dist/index.mjs');
+                window.LitJsSdk = litJsSdkModule;
+                if (window.LitJsSdk.LitNodeClient) {
+                    console.log("[LitLoader] SDK Loaded Successfully");
+                } else {
+                    throw new Error("SDK loaded but missing core functions");
+                }
+            } catch (err) {
+                console.error("[LitLoader] Critical Failure:", err);
+                window.LitJsSdkLoadError = "Failed to load Lit Protocol SDK.";
+            }
+        })();
     </script>
     
     <style>
